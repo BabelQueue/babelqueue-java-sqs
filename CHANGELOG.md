@@ -11,6 +11,8 @@ The envelope wire format is versioned separately by `meta.schema_version`
 
 ## [1.6.0] - 2026-12-05
 
+Requires `babelqueue-core` 1.17.0 (was 1.15.0), so a body with a lone surrogate escape is poison (ADR-0045).
+
 ### Changed
 
 - **The `dead_letter` unknown-URN strategy with no DLQ is no longer a silent delete (ADR-0044).** With no
