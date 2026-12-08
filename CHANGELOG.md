@@ -9,6 +9,23 @@ The envelope wire format is versioned separately by `meta.schema_version`
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-05
+
+Requires `babelqueue-core` 1.17.0 (was 1.15.0), so a body with a lone surrogate escape is poison (ADR-0045).
+
+### Changed
+
+- **The `dead_letter` unknown-URN strategy with no DLQ is no longer a silent delete (ADR-0044).** With no
+  `deadLetterQueueUrl` the consumer degraded to `DeleteMessage` without a trace. It still never writes (nothing is
+  ever sent to a DLQ while it is off), but it now writes exactly one warning through `System.Logger` (logger
+  `com.babelqueue.sqs.SqsConsumer`, level `WARNING`) once the delete succeeded:
+  `Terminal drop: reason=dead_letter_disabled meta_id=... trace_id=... queue=orders attempts=3`. A failed delete is
+  reported as `SqsDeleteException` as before and does not warn; a failing log handler never reaches the poll loop.
+- **Unchanged, by design (ADR-0044 decision 5):** SQS leaves the terminal decision to the broker, so the SDK deletes
+  nothing and logs nothing for retry exhaustion, an unmapped URN under `fail`, or a poison or version-gated message with
+  no DLQ queue; visibility expiry and the queue's `RedrivePolicy` own those paths, and they are not terminal drops.
+  An explicit `delete` does not warn.
+
 ## [1.5.0] - 2026-11-03
 
 ### Added

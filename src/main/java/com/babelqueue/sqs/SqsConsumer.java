@@ -47,6 +47,15 @@ import software.amazon.awssdk.services.sqs.model.SendMessageRequest;
  * {@code onError}/{@code onUnknownUrn}. Configure a queue {@code RedrivePolicy} so a message left to the broker
  * (see below), redelivered immediately under the default {@code 0} delay, ends in a native DLQ.
  *
+ * <p><b>Terminal drop (ADR-0044).</b> The {@code dead_letter} unknown-URN strategy with no DLQ queue URL cannot write
+ * anything, so the message is deleted and dropped, and every such drop writes exactly one warning through
+ * {@link System.Logger} (logger name {@code com.babelqueue.sqs.SqsConsumer}, level {@code WARNING}):
+ * {@code Terminal drop: reason=dead_letter_disabled meta_id=<meta.id> trace_id=<trace_id> queue=<queue name>
+ * attempts=<counted: reconciled attempts + 1>}, written only after the {@code DeleteMessage} succeeded. Retry exhaustion, an
+ * unmapped URN under {@code fail}, and a poison or version-gated message with no DLQ queue are left to the broker (visibility
+ * expiry, then {@code RedrivePolicy}): the SDK deletes nothing there, so they are not terminal drops and do not
+ * warn. An explicit {@code delete} does not warn either.
+ *
  * <p><b>Poison and version gate (ADR-0037).</b> "Dead-lettering on" means a {@link Builder#deadLetterQueueUrl DLQ
  * queue URL} is configured (opt-in; a FIFO DLQ is {@code <queue>-dlq.fifo}). Only the <em>explicitly configured</em>
  * {@link Builder#unknownUrnStrategy strategy} is read by these two rules (none configured means {@code fail}); an
@@ -115,6 +124,9 @@ public final class SqsConsumer {
     private final DoubleSupplier random;
     private final int unknownUrnReleaseDelaySeconds;
     private final DeadLetterObserver deadLetterObserver;
+    private final java.util.function.Consumer<String> warnSink;
+
+    private static final System.Logger LOG = System.getLogger(SqsConsumer.class.getName());
 
     /** The SQS maximum for {@code VisibilityTimeout}: 12 hours, in seconds. */
     public static final int MAX_VISIBILITY_TIMEOUT_SECONDS = 43_200;
@@ -140,6 +152,7 @@ public final class SqsConsumer {
         this.random = builder.random != null ? builder.random : () -> ThreadLocalRandom.current().nextDouble();
         this.unknownUrnReleaseDelaySeconds = builder.unknownUrnReleaseDelaySeconds;
         this.deadLetterObserver = builder.deadLetterObserver;
+        this.warnSink = builder.warnSink != null ? builder.warnSink : line -> LOG.log(System.Logger.Level.WARNING, line);
     }
 
     public static Builder builder(SqsClient client, String queueUrl) {
@@ -400,7 +413,11 @@ public final class SqsConsumer {
      */
     private void deadLetterUnknownUrn(Message message, Envelope envelope) {
         if (deadLetterQueueUrl == null) {
-            delete(message, envelope);
+            // dead-lettering disabled: nothing may be written, so it is deleted and dropped, a terminal drop that is
+            // never silent (ADR-0044). Logged only when the delete went through.
+            if (delete(message, envelope)) {
+                warnTerminalDrop("dead_letter_disabled", envelope, message);
+            }
             return;
         }
         Envelope dead;
@@ -501,9 +518,9 @@ public final class SqsConsumer {
      * {@link SqsDeleteException} and swallowed — no release, so the message comes back only
      * after its visibility timeout — and the poll loop keeps running.
      */
-    private void delete(Message message, Envelope envelope) {
+    private boolean delete(Message message, Envelope envelope) {
         if (message.receiptHandle() == null) {
-            return;
+            return false;
         }
         try {
             client.deleteMessage(DeleteMessageRequest.builder()
@@ -512,6 +529,25 @@ public final class SqsConsumer {
                 .build());
         } catch (RuntimeException deleteError) {
             report(new SqsDeleteException(deleteError), envelope, message);
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * The terminal-drop warning (ADR-0044 decision 2): exactly one record, as {@code key=value} pairs. A failing sink
+     * must never reach the poll loop, so it is swallowed (the message is already deleted).
+     */
+    private void warnTerminalDrop(String reason, Envelope envelope, Message message) {
+        String metaId = envelope != null && envelope.meta() != null && envelope.meta().id() != null
+            ? envelope.meta().id() : "";
+        String traceId = envelope != null && envelope.traceId() != null ? envelope.traceId() : "";
+        String line = "Terminal drop: reason=" + reason + " meta_id=" + metaId + " trace_id=" + traceId
+            + " queue=" + SqsQueues.nameFromUrl(queueUrl) + " attempts=" + (envelope != null ? Math.max(envelope.attempts(), 0) + 1 : receiveAttempts(message) + 1);
+        try {
+            warnSink.accept(line);
+        } catch (RuntimeException ignored) { // NOPMD - a failing log sink must never reach the poll loop
+            // the message is already deleted; nothing to undo
         }
     }
 
@@ -540,6 +576,7 @@ public final class SqsConsumer {
         private DoubleSupplier random;
         private int unknownUrnReleaseDelaySeconds;
         private DeadLetterObserver deadLetterObserver;
+        private java.util.function.Consumer<String> warnSink;
 
         private Builder(SqsClient client, String queueUrl) {
             this.client = Objects.requireNonNull(client, "client");
@@ -719,6 +756,12 @@ public final class SqsConsumer {
         /** Clamp a delay to the SQS {@code VisibilityTimeout} range, 0–43200 s (Go/Python parity). */
         private static int clampDelay(int seconds) {
             return Math.max(0, Math.min(seconds, MAX_VISIBILITY_TIMEOUT_SECONDS));
+        }
+
+        /** Test seam: where the terminal-drop warning goes (default {@link System.Logger} at {@code WARNING}). */
+        Builder warnSink(java.util.function.Consumer<String> sink) {
+            this.warnSink = sink;
+            return this;
         }
 
         public SqsConsumer build() {
