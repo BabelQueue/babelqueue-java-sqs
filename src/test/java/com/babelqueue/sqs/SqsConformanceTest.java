@@ -191,9 +191,8 @@ class SqsConformanceTest {
         builder.build().poll();
 
         assertEquals(0, handled[0], label);
-        // "off" means no DLQ writer exists in this consumer (no queue URL): outcome_no_writer applies.
-        String outcome = !deadLetter && expect.has("outcome_no_writer")
-            ? expect.getString("outcome_no_writer") : expect.getString("outcome");
+        // "off" means nothing is written: the row's `outcome` is the expected result for both settings.
+        String outcome = expect.getString("outcome");
         assertTrue(sqs.visibilityChanges.isEmpty(), label + ": a version-gated delivery is never released");
         switch (outcome) {
             case "dlq_raw" -> {
