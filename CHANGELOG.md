@@ -9,13 +9,15 @@ The envelope wire format is versioned separately by `meta.schema_version`
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-19
+
 ### Changed
 
 - AWS SDK for Java v2 BOM raised from 2.25.0 to 2.61.0. The BOM is imported in this artifact's `dependencyManagement`, so the
   `software.amazon.awssdk:sqs` version an application resolves by default rises with it; import your own AWS SDK BOM to
   choose another. No source or wire change (`schema_version` stays 1).
 - Vendored conformance suite bumped 1.8.0 to 1.13.0 (CI pin included); the runner is unchanged and passes against it.
-  Test-only change, no release needed.
+  Test-only change.
 
 ## [1.6.0] - 2026-12-05
 
