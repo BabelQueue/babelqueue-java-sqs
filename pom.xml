@@ -6,14 +6,11 @@
 
     <groupId>com.babelqueue</groupId>
     <artifactId>babelqueue-sqs</artifactId>
-    <version>1.7.0</version>
+    <version>1.7.1</version>
     <packaging>jar</packaging>
 
     <name>BabelQueue Amazon SQS</name>
-    <description>
-        Amazon SQS transport for BabelQueue — a canonical-envelope publisher and a
-        URN-routed consumer over the AWS SDK for Java v2, on the framework-agnostic core.
-    </description>
+    <description>BabelQueue: cross-language queue jobs over one strict, versioned JSON envelope, no PHP serialize() — Amazon SQS transport for Java.</description>
     <url>https://babelqueue.com</url>
     <inceptionYear>2026</inceptionYear>
 
